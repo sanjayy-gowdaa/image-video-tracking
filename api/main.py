@@ -13,15 +13,19 @@ import base64
 import os
 import sys
 import tempfile
+import threading
+import time
 import traceback
 import uuid
 from functools import partial
 from pathlib import Path
 from typing import Optional
 
+import aiofiles
+
 import cv2
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
@@ -42,6 +46,9 @@ from result_utils    import (                                         # noqa: E4
 # ── video output dir ───────────────────────────────────────────────────────
 VIDEO_DIR = WORKSPACE / "video_results"
 VIDEO_DIR.mkdir(exist_ok=True)
+
+# ── in-memory store for stream upload session ──────────────────────────────
+_stream_store: dict = {}   # stream_id -> tmp_path
 
 # ── available models catalogue ─────────────────────────────────────────────
 MODELS_CATALOGUE = [
@@ -551,3 +558,208 @@ def get_video(filename: str):
     if not path.exists():
         raise HTTPException(status_code=404, detail="Video not found")
     return FileResponse(str(path), media_type="video/mp4")
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# Realtime streaming endpoints
+# ──────────────────────────────────────────────────────────────────────────
+
+@app.post("/stream/upload")
+async def stream_upload(file: UploadFile = File(...)):
+    """Save uploaded video and return a stream_id for the WebSocket session."""
+    suffix = Path(file.filename).suffix or ".mp4"
+    data = await file.read()
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(data)
+        tmp_path = tmp.name
+    stream_id = uuid.uuid4().hex
+    _stream_store[stream_id] = tmp_path
+    return {"stream_id": stream_id}
+
+
+@app.websocket("/ws/stream/{stream_id}")
+async def stream_video(
+    websocket: WebSocket,
+    stream_id: str,
+):
+    """
+    WebSocket endpoint for realtime frame-by-frame streaming.
+    Client sends one JSON message with params, server pushes annotated frames.
+    Messages sent by server:
+      {"type":"frame","idx":N,"total":M,"image":"<b64>","counts":{...},"fps":F}
+      {"type":"done","stats":{...}}
+      {"type":"error","detail":"..."}
+    """
+    await websocket.accept()
+
+    tmp_path = _stream_store.get(stream_id)
+    if not tmp_path or not os.path.exists(tmp_path):
+        await websocket.send_json({"type": "error", "detail": "stream_id not found"})
+        await websocket.close()
+        return
+
+    try:
+        # receive params from client
+        params = await websocket.receive_json()
+        model_override = params.get("model_override", "auto")
+        conf_aerial    = float(params.get("conf_aerial", 0.25))
+        conf_ground    = float(params.get("conf_ground", 0.25))
+        conf_coco      = float(params.get("conf_coco", 0.20))
+        tracker        = params.get("tracker", "bytetrack")
+        max_frames     = int(params.get("max_frames", 0))
+
+        from ultralytics import YOLO
+
+        cap   = cv2.VideoCapture(tmp_path)
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        fps   = cap.get(cv2.CAP_PROP_FPS) or 30.0
+
+        if not cap.isOpened() or total == 0:
+            await websocket.send_json({"type": "error", "detail": "Cannot open video"})
+            await websocket.close()
+            return
+
+        # classify view from first frame
+        ok, first_frame = cap.read()
+        if not ok:
+            await websocket.send_json({"type": "error", "detail": "Empty video"})
+            await websocket.close()
+            return
+        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+
+        if model_override == "auto":
+            with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
+                tf_path = tf.name
+            cv2.imwrite(tf_path, first_frame)
+            try:
+                cls_result = classify(tf_path)
+                view = cls_result.view
+            finally:
+                try: os.unlink(tf_path)
+                except: pass
+        elif model_override == "aerial":
+            view = "aerial"
+        else:
+            view = "ground"
+
+        # pick model + conf
+        if model_override == "aerial" or (model_override == "auto" and view == "aerial"):
+            model_path = str(AERIAL_MODEL_PATH)
+            is_obb     = True
+            conf       = conf_aerial
+        elif model_override == "coco":
+            model_path = str(COCO_MODEL_PATH)
+            is_obb     = False
+            conf       = conf_coco
+        else:
+            model_path = str(GROUND_MODEL_PATH)
+            is_obb     = False
+            conf       = conf_ground
+
+        model       = YOLO(model_path)
+        tracker_cfg = "bytetrack.yaml" if tracker == "bytetrack" else "botsort.yaml"
+
+        frame_idx    = 0
+        track_counts: dict = {}
+        unique_ids:   set  = set()
+        total_dets   = 0
+        effective_max = max_frames if max_frames > 0 else 0
+
+        while True:
+            t0 = time.time()
+            ok, frame = cap.read()
+            if not ok:
+                break
+            if effective_max and frame_idx >= effective_max:
+                break
+
+            results = model.track(
+                frame, conf=conf, persist=True,
+                tracker=tracker_cfg, verbose=False,
+                device=0,
+            )
+
+            # accumulate counts
+            if results:
+                r0 = results[0]
+                if is_obb and r0.obb is not None:
+                    obb = r0.obb
+                    if obb.cls is not None and len(obb.cls):
+                        for cls_id in obb.cls:
+                            name = model.names.get(int(cls_id), str(int(cls_id)))
+                            track_counts[name] = track_counts.get(name, 0) + 1
+                            total_dets += 1
+                    if obb.id is not None and len(obb.id):
+                        for tid in obb.id: unique_ids.add(int(tid))
+                elif not is_obb and r0.boxes is not None:
+                    boxes = r0.boxes
+                    if boxes.cls is not None and len(boxes.cls):
+                        for cls_id in boxes.cls:
+                            name = model.names.get(int(cls_id), str(int(cls_id)))
+                            track_counts[name] = track_counts.get(name, 0) + 1
+                            total_dets += 1
+                    if boxes.id is not None and len(boxes.id):
+                        for tid in boxes.id: unique_ids.add(int(tid))
+
+            # draw annotations
+            if is_obb:
+                annotated = _draw_tracks_obb(frame, results)
+            else:
+                annotated = _draw_tracks_bbox(frame, results)
+
+            # HUD overlay
+            cv2.putText(annotated,
+                f"FRAME {frame_idx+1}/{total}  VIEW:{view.upper()}",
+                (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 200, 255), 1)
+
+            # encode frame to JPEG bytes → base64
+            _, buf = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            b64 = base64.b64encode(buf).decode()
+
+            proc_fps = round(1.0 / max(time.time() - t0, 1e-6), 1)
+
+            await websocket.send_json({
+                "type":   "frame",
+                "idx":    frame_idx,
+                "total":  total,
+                "image":  b64,
+                "counts": {k: int(v) for k, v in track_counts.items()},
+                "fps":    proc_fps,
+            })
+            frame_idx += 1
+
+            # yield control so WebSocket can flush
+            await asyncio.sleep(0)
+
+        cap.release()
+
+        await websocket.send_json({
+            "type":  "done",
+            "stats": _make_serializable({
+                "view":             view,
+                "model_path":       Path(model_path).name,
+                "total_frames":     int(frame_idx),
+                "unique_tracks":    int(len(unique_ids)),
+                "total_detections": int(total_dets),
+                "track_counts":     {k: int(v) for k, v in track_counts.items()},
+            }),
+        })
+
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        tb = traceback.format_exc()
+        print(tb)
+        try:
+            await websocket.send_json({"type": "error", "detail": str(exc)})
+        except Exception:
+            pass
+    finally:
+        # cleanup temp file
+        tp = _stream_store.pop(stream_id, None)
+        if tp:
+            try: os.unlink(tp)
+            except: pass
+        try: await websocket.close()
+        except: pass
+

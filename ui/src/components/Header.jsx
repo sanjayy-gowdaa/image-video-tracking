@@ -6,6 +6,7 @@ const TABS = [
   { id: 'single', label: 'SINGLE TARGET', icon: Crosshair },
   { id: 'batch',  label: 'BATCH OPS',    icon: Layers },
   { id: 'video',  label: 'VIDEO TRACK',  icon: Film },
+  { id: 'stream', label: 'LIVE STREAM',  icon: Radio },
 ]
 
 export default function Header({ activeTab, setActiveTab, systemStatus = 'ONLINE' }) {

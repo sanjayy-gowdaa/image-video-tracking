@@ -11,6 +11,7 @@ import DetectionTable    from './components/DetectionTable'
 import DetectionCharts   from './components/DetectionCharts'
 import BatchView         from './components/BatchView'
 import VideoView         from './components/VideoView'
+import StreamView        from './components/StreamView'
 import ModelSelector     from './components/ModelSelector'
 
 const DEFAULT_THRESHOLDS = { confAerial: 0.25, confGround: 0.25, confCoco: 0.20, runCoco: true }
@@ -100,8 +101,11 @@ export default function App() {
       <Header activeTab={tab} setActiveTab={t => { setTab(t); setStatus('idle'); setResult(null); setBatch([]) }} />
 
       <main className="flex-1 p-5 md:p-8 max-w-[1600px] mx-auto w-full">
-        {/* layout: sidebar right */}
-        <div className="grid grid-cols-1 xl:grid-cols-[1fr_280px] gap-6">
+        {/* layout: sidebar right — hidden on stream tab */}
+        <div className={tab === 'stream'
+          ? 'flex flex-col gap-6'
+          : 'grid grid-cols-1 xl:grid-cols-[1fr_280px] gap-6'
+        }>
 
           {/* ── MAIN COLUMN ── */}
           <div className="space-y-5 min-w-0">
@@ -161,6 +165,14 @@ export default function App() {
               />
             )}
 
+            {/* ── STREAM TAB ── */}
+            {tab === 'stream' && (
+              <StreamView
+                modelOverride={modelOverride}
+                onModelChange={setModelOverride}
+              />
+            )}
+
             {/* ── BATCH TAB ── */}
             {tab === 'batch' && (
               <div className="space-y-5">
@@ -188,7 +200,8 @@ export default function App() {
             )}
           </div>
 
-          {/* ── SIDEBAR ── */}
+          {/* ── SIDEBAR — hidden on stream tab ── */}
+          {tab !== 'stream' && (
           <div className="space-y-5">
             <ModelSelector value={modelOverride} onChange={setModelOverride}
               disabled={['classifying','detecting','annotating'].includes(status)} />
@@ -225,6 +238,7 @@ export default function App() {
               </motion.div>
             )}
           </div>
+          )}
         </div>
       </main>
 
