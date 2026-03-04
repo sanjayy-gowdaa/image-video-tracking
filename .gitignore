@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.venv/
+
+# Models / weights (large binary files)
+*.pt
+*.pth
+*.onnx
+*.weights
+
+# Data directories
+data/
+dataset/
+dataset_raw/
+dataset_split/
+view_classifier_data/
+
+# YOLO runs output
+runs/
+
+# Notebook checkpoints
+.ipynb_checkpoints/
+
+# Node
+ui/node_modules/
+ui/dist/
+
+# VS Code
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env / secrets
+.env
+*.env
+
+# Temp video output
+api/video_output/

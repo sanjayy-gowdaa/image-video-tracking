@@ -1,0 +1,224 @@
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&family=Share+Tech+Mono&display=swap');
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── Reset ─────────────────────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; }
+
+/* ── Body: dark void + grid ─────────────────────────────────────────────── */
+body {
+  margin: 0;
+  font-family: 'JetBrains Mono', 'Share Tech Mono', monospace;
+  background-color: #020810;
+  background-image:
+    linear-gradient(rgba(0,200,255,0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0,200,255,0.03) 1px, transparent 1px);
+  background-size: 40px 40px;
+  color: #c8e8ff;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* scan-line overlay */
+body::after {
+  content: '';
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(0,0,0,0.08) 2px,
+    rgba(0,0,0,0.08) 4px
+  );
+}
+
+/* ── Typography ─────────────────────────────────────────────────────────── */
+@layer components {
+
+  .hud-label {
+    @apply text-[9px] font-mono tracking-[0.18em] uppercase text-textSec;
+  }
+
+  .hud-value {
+    @apply text-xs font-mono text-textPri tabular-nums;
+  }
+
+  /* ── Cards ─────────────────────────────────────────────────── */
+  .card {
+    @apply rounded-none border border-border bg-card p-5 relative overflow-hidden;
+    clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+  }
+
+  .card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(135deg, rgba(0,200,255,0.04) 0%, transparent 60%);
+    pointer-events: none;
+  }
+
+  .card-accent {
+    @apply card;
+    border-color: rgba(0,200,255,0.3);
+    box-shadow: 0 0 20px rgba(0,200,255,0.08), inset 0 0 40px rgba(0,200,255,0.02);
+  }
+
+  .card-danger {
+    @apply card;
+    border-color: rgba(255,34,68,0.3);
+    box-shadow: 0 0 20px rgba(255,34,68,0.08);
+  }
+
+  /* ── Section title ─────────────────────────────────────────── */
+  .section-title {
+    @apply text-[9px] font-mono tracking-[0.22em] uppercase mb-4;
+    color: #2e5f80;
+    letter-spacing: 0.22em;
+  }
+  .section-title::before {
+    content: '// ';
+    color: rgba(0,200,255,0.4);
+  }
+
+  /* ── Buttons ───────────────────────────────────────────────── */
+  .btn-primary {
+    @apply font-mono text-[10px] tracking-widest uppercase px-5 py-2 relative overflow-hidden transition-all duration-200;
+    background: linear-gradient(90deg, rgba(0,200,255,0.15), rgba(0,200,255,0.05));
+    border: 1px solid rgba(0,200,255,0.5);
+    color: #00c8ff;
+    clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+  }
+  .btn-primary::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, rgba(0,200,255,0.2), transparent);
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+  .btn-primary:hover::before { opacity: 1; }
+  .btn-primary:hover {
+    box-shadow: 0 0 20px rgba(0,200,255,0.4), 0 0 60px rgba(0,200,255,0.1);
+    color: #fff;
+  }
+  .btn-primary:active { transform: scale(0.97); }
+
+  .btn-ghost {
+    @apply font-mono text-[10px] tracking-widest uppercase px-4 py-1.5 transition-all duration-150;
+    border: 1px solid #0c1e35;
+    color: #2e5f80;
+    background: transparent;
+  }
+  .btn-ghost:hover {
+    border-color: rgba(0,200,255,0.3);
+    color: #00c8ff;
+  }
+
+  /* ── HUD table ─────────────────────────────────────────────── */
+  .hud-table { @apply w-full text-[10px] font-mono border-collapse; }
+  .hud-table th {
+    @apply text-left pb-2 border-b;
+    color: #2e5f80;
+    letter-spacing: 0.15em;
+    border-color: #0c1e35;
+  }
+  .hud-table td {
+    @apply py-1.5 border-b;
+    border-color: rgba(12,30,53,0.5);
+    color: #c8e8ff;
+  }
+  .hud-table tr:hover td { background: rgba(0,200,255,0.03); }
+
+  /* ── Score bar ─────────────────────────────────────────────── */
+  .score-bar-track {
+    @apply h-0.5 rounded-full w-full overflow-hidden;
+    background: #0c1e35;
+  }
+  .score-bar-fill {
+    @apply h-full rounded-full;
+    animation: slideright 0.6s cubic-bezier(0.16,1,0.3,1) both;
+  }
+
+  /* ── HUD input ─────────────────────────────────────────────── */
+  .hud-input {
+    @apply w-full bg-transparent font-mono text-[10px] tracking-widest uppercase outline-none;
+    border: 1px solid #0c1e35;
+    color: #2e5f80;
+    padding: 6px 10px;
+  }
+  .hud-input:focus {
+    border-color: rgba(0,200,255,0.5);
+    color: #00c8ff;
+    box-shadow: 0 0 10px rgba(0,200,255,0.15);
+  }
+
+  /* ── Corner bracket ────────────────────────────────────────── */
+  .bracket {
+    position: relative;
+  }
+  .bracket::before, .bracket::after,
+  .bracket > span::before, .bracket > span::after {
+    content: '';
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    border-color: rgba(0,200,255,0.5);
+    border-style: solid;
+  }
+  .bracket::before  { top: 0;    left: 0;  border-width: 1px 0 0 1px; }
+  .bracket::after   { top: 0;    right: 0; border-width: 1px 1px 0 0; }
+  .bracket > span::before { bottom: 0; left: 0;  border-width: 0 0 1px 1px; }
+  .bracket > span::after  { bottom: 0; right: 0; border-width: 0 1px 1px 0; }
+
+  /* ── Range slider ──────────────────────────────────────────── */
+  input[type='range'] {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 2px;
+    border-radius: 0;
+    outline: none;
+    background: linear-gradient(
+      to right,
+      #00c8ff calc(var(--pct, 50%)),
+      #0c1e35 calc(var(--pct, 50%))
+    );
+  }
+  input[type='range']::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 10px;
+    height: 10px;
+    background: #00c8ff;
+    border: none;
+    border-radius: 0;
+    cursor: pointer;
+    box-shadow: 0 0 10px #00c8ff, 0 0 20px rgba(0,200,255,0.4);
+    transition: box-shadow 0.15s;
+  }
+  input[type='range']::-webkit-slider-thumb:hover {
+    box-shadow: 0 0 16px #00c8ff, 0 0 40px rgba(0,200,255,0.6);
+  }
+
+  /* ── Divider ───────────────────────────────────────────────── */
+  .hud-divider {
+    border: none;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, #0c1e35 30%, #0c1e35 70%, transparent);
+    margin: 0;
+  }
+
+  /* ── Pill labels ───────────────────────────────────────────── */
+  .label-pill {
+    @apply inline-flex items-center font-mono text-[8px] tracking-widest uppercase px-1.5 py-0.5 border;
+    clip-path: polygon(0 0, calc(100% - 4px) 0, 100% 4px, 100% 100%, 4px 100%, 0 calc(100% - 4px));
+  }
+
+  /* ── Glow text ─────────────────────────────────────────────── */
+  .glow-cyan  { color: #00c8ff; text-shadow: 0 0 8px #00c8ff, 0 0 20px rgba(0,200,255,0.4); }
+  .glow-green { color: #00ff84; text-shadow: 0 0 8px #00ff84, 0 0 20px rgba(0,255,132,0.4); }
+  .glow-red   { color: #ff2244; text-shadow: 0 0 8px #ff2244, 0 0 20px rgba(255,34,68,0.4); }
+  .glow-amber { color: #ffb300; text-shadow: 0 0 8px #ffb300, 0 0 20px rgba(255,179,0,0.4); }
+}
