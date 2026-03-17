@@ -46,6 +46,10 @@ from reid_utils      import (                                         # noqa: E4
     load_osnet, embed, extract_crop, FeatureGallery,
     merge_fragmented_ids, apply_merge_map,
 )
+from geo_utils       import (                                         # noqa: E402
+    CameraTelemetry, pixel_to_gps, enrich_detections_with_geo, GeoAnnotator,
+)
+from zone_manager    import ZoneManager, ZoneAlert                    # noqa: E402
 
 # ── video output dir ───────────────────────────────────────────────────────
 VIDEO_DIR = WORKSPACE / "video_results"
@@ -53,6 +57,35 @@ VIDEO_DIR.mkdir(exist_ok=True)
 
 # ── in-memory store for stream upload session ──────────────────────────────
 _stream_store: dict = {}   # stream_id -> tmp_path
+
+# ── global zone manager (singleton) ────────────────────────────────────────
+_zone_manager: ZoneManager = ZoneManager()
+
+# ── in-memory alert store (last 500 alerts) ────────────────────────────────
+_alert_store: list = []
+_MAX_ALERTS = 500
+
+# ── active telemetry (set via POST /telemetry) ─────────────────────────────
+_active_telemetry: dict = {}  # raw dict; converted to CameraTelemetry on demand
+
+
+def _get_telemetry() -> Optional[CameraTelemetry]:
+    """Build a CameraTelemetry from the active telemetry dict, or None."""
+    t = _active_telemetry
+    if not t or "lat" not in t:
+        return None
+    return CameraTelemetry(
+        lat=float(t["lat"]),
+        lon=float(t["lon"]),
+        alt_m=float(t.get("alt_m", 300.0)),
+        hfov_deg=float(t.get("hfov_deg", 60.0)),
+        frame_w=int(t.get("frame_w", 1920)),
+        frame_h=int(t.get("frame_h", 1080)),
+        pitch_deg=float(t.get("pitch_deg", -90.0)),
+        yaw_deg=float(t.get("yaw_deg", 0.0)),
+        roll_deg=float(t.get("roll_deg", 0.0)),
+        vfov_deg=t.get("vfov_deg"),
+    )
 
 # ── available models catalogue ─────────────────────────────────────────────
 MODELS_CATALOGUE = [
@@ -929,3 +962,171 @@ async def stream_video(
         try: await websocket.close()
         except: pass
 
+
+# ──────────────────────────────────────────────────────────────────────────
+# Geolocation — Telemetry endpoint
+# ──────────────────────────────────────────────────────────────────────────
+
+from pydantic import BaseModel  # noqa: E402 (already available via fastapi dep)
+
+
+class TelemetryIn(BaseModel):
+    lat: float
+    lon: float
+    alt_m: float = 300.0
+    hfov_deg: float = 60.0
+    vfov_deg: Optional[float] = None
+    frame_w: int = 1920
+    frame_h: int = 1080
+    pitch_deg: float = -90.0   # -90 = nadir (straight down)
+    yaw_deg: float = 0.0
+    roll_deg: float = 0.0
+
+
+@app.post("/telemetry")
+def set_telemetry(body: TelemetryIn):
+    """Store platform telemetry used for geolocation of future /predict calls."""
+    _active_telemetry.clear()
+    _active_telemetry.update(body.model_dump())
+    return {"status": "ok", "telemetry": _active_telemetry}
+
+
+@app.get("/telemetry")
+def get_telemetry_status():
+    """Return current telemetry config or null if not set."""
+    return {"telemetry": _active_telemetry or None}
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# Zone management endpoints
+# ──────────────────────────────────────────────────────────────────────────
+
+class ZoneIn(BaseModel):
+    id: str
+    name: str
+    polygon: list                 # [[x,y], ...] pixel-space or GPS coords
+    type: str = "loiter"         # "loiter" | "breach"
+    dwell_seconds: float = 10.0
+    severity: str = "MEDIUM"     # LOW | MEDIUM | HIGH | CRITICAL
+    color_bgr: list = [0, 50, 255]
+    active: bool = True
+
+
+@app.get("/zones")
+def list_zones():
+    """Return all configured surveillance zones."""
+    return {"zones": _zone_manager.list_zones()}
+
+
+@app.post("/zones")
+def create_zone(body: ZoneIn):
+    """Create or replace a surveillance zone."""
+    zone = _zone_manager.add_zone(body.model_dump())
+    return {"status": "created", "zone_id": zone.id}
+
+
+@app.delete("/zones/{zone_id}")
+def delete_zone(zone_id: str):
+    """Remove a surveillance zone by ID."""
+    removed = _zone_manager.remove_zone(zone_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Zone not found")
+    return {"status": "deleted", "zone_id": zone_id}
+
+
+@app.put("/zones/{zone_id}")
+def update_zone(zone_id: str, body: ZoneIn):
+    """Update an existing zone."""
+    updated = _zone_manager.update_zone(zone_id, body.model_dump())
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Zone not found")
+    return {"status": "updated", "zone_id": zone_id}
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# Alerts
+# ──────────────────────────────────────────────────────────────────────────
+
+@app.get("/alerts")
+def get_alerts(
+    limit: int = 50,
+    severity: Optional[str] = None,
+    zone_id: Optional[str] = None,
+):
+    """
+    Return recent zone alerts.
+    Optional filters: ?severity=HIGH  ?zone_id=gate_north  ?limit=100
+    """
+    filtered = _alert_store
+    if severity:
+        filtered = [a for a in filtered if a["severity"] == severity.upper()]
+    if zone_id:
+        filtered = [a for a in filtered if a["zone_id"] == zone_id]
+    return {"alerts": filtered[-limit:]}
+
+
+@app.delete("/alerts")
+def clear_alerts():
+    """Clear all stored alerts."""
+    _alert_store.clear()
+    return {"status": "cleared"}
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# Image prediction with geolocation
+# ──────────────────────────────────────────────────────────────────────────
+
+@app.post("/predict/geo")
+async def predict_with_geo(
+    file:           UploadFile = File(...),
+    conf_aerial:    float      = Form(0.25),
+    conf_ground:    float      = Form(0.25),
+    conf_coco:      float      = Form(0.20),
+    run_coco:       bool       = Form(True),
+    model_override: str        = Form("auto"),
+):
+    """
+    Same as /predict but also:
+    - Enriches detections with (lat, lon) if telemetry is configured
+    - Evaluates zones and returns any zone alerts triggered
+    """
+    suffix = Path(file.filename).suffix or ".jpg"
+    data   = await file.read()
+
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(data)
+        tmp_path = tmp.name
+
+    try:
+        result = _run_inference(
+            tmp_path, conf_aerial, conf_ground, conf_coco, run_coco, model_override
+        )
+        result["filename"] = file.filename
+
+        # Geo-enrich if telemetry is set
+        tel = _get_telemetry()
+        if tel and result.get("detections"):
+            enrich_detections_with_geo(result["detections"], tel)
+            result["telemetry_active"] = True
+        else:
+            result["telemetry_active"] = False
+
+        # Zone evaluation
+        frame_h = tel.frame_h if tel else 1080
+        frame_w = tel.frame_w if tel else 1920
+        zone_alerts_raw = _zone_manager.process_frame(
+            result["detections"], fps=1.0
+        )
+        zone_alerts = [a.to_dict() for a in zone_alerts_raw]
+        result["zone_alerts"] = zone_alerts
+
+        # Persist alerts
+        _alert_store.extend(zone_alerts)
+        if len(_alert_store) > _MAX_ALERTS:
+            del _alert_store[:-_MAX_ALERTS]
+
+        return result
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    finally:
+        os.unlink(tmp_path)
