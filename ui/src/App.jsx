@@ -13,6 +13,7 @@ import BatchView         from './components/BatchView'
 import VideoView         from './components/VideoView'
 import StreamView        from './components/StreamView'
 import ModelSelector     from './components/ModelSelector'
+import ThreatPanel       from './components/ThreatPanel'
 
 const DEFAULT_THRESHOLDS = { confAerial: 0.25, confGround: 0.25, confCoco: 0.20, runCoco: true }
 
@@ -140,16 +141,17 @@ export default function App() {
 
                 <AnimatePresence>
                   {result && (
-                    <motion.div className="space-y-5"
-                      initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                        <DiagnosticsPanel classifier={result.classifier} />
-                        <DetectionTable detections={result.detections ?? []} />
-                      </div>
+                    <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }}
+                                className="space-y-5 col-span-1 lg:col-span-2">
                       <ResultViewer
                         originalImage={result.original_image}
                         annotatedImage={result.annotated_image}
                         filename={result.filename} />
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                        <DiagnosticsPanel classifier={result.classifier} />
+                        <DetectionTable detections={result.detections ?? []} />
+                        <ThreatPanel threat={result.threat_analysis} />
+                      </div>
                       <DetectionCharts detections={result.detections ?? []} counts={result.counts ?? {}} />
                     </motion.div>
                   )}

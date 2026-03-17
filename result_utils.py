@@ -91,8 +91,8 @@ def annotate_image(
     detections: List[Dict],
     view: str = "unknown",
     classifier_result=None,
-    line_thickness: int = 2,
-    font_scale: float = 0.55,
+    line_thickness: int = 1,
+    font_scale: float = 0.22,
 ) -> np.ndarray:
     """
     Draw bounding boxes + labels on the image.
@@ -154,12 +154,133 @@ def annotate_image(
         banner = f"{view.upper()}  detections={len(detections)}"
 
     banner_colour = (0, 180, 0) if view == "aerial" else (0, 100, 255)
-    (bw, bh), _ = cv2.getTextSize(banner, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
-    cv2.rectangle(img, (0, 0), (bw + 10, bh + 12), (20, 20, 20), -1)
-    cv2.putText(img, banner, (5, bh + 5),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, banner_colour, 2, cv2.LINE_AA)
+    (bw, bh), _ = cv2.getTextSize(banner, cv2.FONT_HERSHEY_SIMPLEX, 0.32, 1)
+    cv2.rectangle(img, (0, 0), (bw + 8, bh + 8), (20, 20, 20), -1)
+    cv2.putText(img, banner, (4, bh + 4),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.32, banner_colour, 1, cv2.LINE_AA)
 
     return img
+
+
+# ─────────────────────────── threat analysis ────────────────────────────────
+
+class ThreatAnalyzer:
+    """Evaluates threat level based on detection classes, counts, and confidences."""
+    
+    # Base weights by label (0=none, 1=low, 2=medium, 3=high)
+    WEIGHTS = {
+        # Aerial targets
+        "bridge": 2, "harbor": 2, "ship": 2, "large-vehicle": 2,
+        "helicopter": 3, "plane": 3,
+        
+        # Ground targets (Orion)
+        "tank": 3, "armored-vehicle": 3, "military-truck": 3, 
+        "artillery": 3, "infantry": 3, "drone": 3,
+        
+        # Ground targets (COCO supplement)
+        "car": 1, "truck": 1, "bus": 1, "train": 1, "boat": 1
+    }
+
+    LEVELS = ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+
+    @classmethod
+    def analyze(cls, detections: List[Dict], view: str) -> Dict:
+        if not detections:
+            return {
+                "threat_level": "LOW",
+                "threat_score": 0.0,
+                "summary": f"No threats detected in {view} view. Clear.",
+                "breakdown": [],
+                "recommendation": "Normal operations."
+            }
+
+        score = 0.0
+        breakdown = []
+        
+        # Group by label
+        groups = {}
+        for d in detections:
+            groups.setdefault(d["label"], []).append(d["conf"])
+            
+        # Calculate threat score
+        highest_weight = 0
+        for label, confs in groups.items():
+            count = len(confs)
+            avg_conf = sum(confs) / count
+            
+            # Base weight
+            base_w = cls.WEIGHTS.get(label, 0)
+            
+            # Contextual escalation
+            w = base_w
+            if view == "aerial" and label == "harbor" and count > 3:
+                w = max(w, 3) # Heavy naval activity
+                
+            # Count escalation: +1 weight for every 5 objects of same type 
+            # (capped at +2 to prevent unbounded scores)
+            count_bonus = min(2, count // 5)
+            w = min(4, w + count_bonus)
+            
+            # High confidence bonus
+            if avg_conf > 0.85:
+                w += 0.5
+                
+            highest_weight = max(highest_weight, base_w)
+            
+            if w > 0:
+                score += w
+                breakdown.append({
+                    "label": label,
+                    "count": count,
+                    "weight": "HIGH" if base_w >= 3 else "MEDIUM" if base_w == 2 else "LOW",
+                    "avg_conf": round(avg_conf, 3)
+                })
+
+        # Normalize score (0 to 1 range, capping at 1.0)
+        # A score of 10.0+ is considered CRITICAL
+        norm_score = min(1.0, score / 10.0)
+        
+        # Determine level
+        if norm_score >= 0.80 or highest_weight >= 3:
+            level = "CRITICAL"
+        elif norm_score >= 0.50 or highest_weight >= 2:
+            level = "HIGH"
+        elif norm_score >= 0.20 or highest_weight >= 1:
+            level = "MEDIUM"
+        else:
+            level = "LOW"
+            
+        # Generate summary
+        total_targets = sum(b["count"] for b in breakdown)
+        summary = f"{total_targets} target(s) of interest detected in {view} view."
+        
+        if level == "CRITICAL":
+            rec = "IMMEDIATE ACTION REQUIRED. High-value targets identified."
+        elif level == "HIGH":
+            rec = "Monitor closely. Significant tactical assets present."
+        elif level == "MEDIUM":
+            rec = "Routine surveillance. Medium-value targets present."
+        else:
+            rec = "Normal operations. Minimum threat detected."
+
+        # Sort breakdown by weight (count as tiebreaker)
+        breakdown.sort(key=lambda b: (
+            {"HIGH": 3, "MEDIUM": 2, "LOW": 1}.get(b["weight"], 0), 
+            b["count"]
+        ), reverse=True)
+
+        return {
+            "threat_level": level,
+            "threat_score": round(norm_score, 3),
+            "summary": summary,
+            "breakdown": breakdown,
+            "recommendation": rec
+        }
+
+
+def analyze_threat(detections: List[Dict], view: str) -> Dict:
+    """Public wrapper for ThreatAnalyzer"""
+    return ThreatAnalyzer.analyze(detections, view)
 
 
 # ──────────────────────────── utility helpers ───────────────────────────────

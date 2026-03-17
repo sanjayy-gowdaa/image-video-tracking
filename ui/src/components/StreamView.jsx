@@ -13,6 +13,8 @@ export default function StreamView({ modelOverride, onModelChange }) {
   const [confGround,  setConfGround]  = useState(0.25)
   const [tracker,     setTracker]     = useState('bytetrack')
   const [maxFrames,   setMaxFrames]   = useState(0)
+  const [reidEnabled,    setReidEnabled]    = useState(false)
+  const [reidSimThresh,  setReidSimThresh]  = useState(0.70)
   const [phase,       setPhase]       = useState('idle')   // idle | uploading | streaming | done | error
   const [error,       setError]       = useState(null)
   const [frameIdx,    setFrameIdx]    = useState(0)
@@ -76,12 +78,14 @@ export default function StreamView({ modelOverride, onModelChange }) {
 
       ws.onopen = () => {
         ws.send(JSON.stringify({
-          model_override: modelOverride,
-          conf_aerial:    confAerial,
-          conf_ground:    confGround,
-          conf_coco:      confGround,
+          model_override:  modelOverride,
+          conf_aerial:     confAerial,
+          conf_ground:     confGround,
+          conf_coco:       confGround,
           tracker,
-          max_frames: maxFrames,
+          max_frames:      maxFrames,
+          reid_enabled:    reidEnabled,
+          reid_sim_thresh: reidSimThresh,
         }))
       }
 
@@ -191,8 +195,50 @@ export default function StreamView({ modelOverride, onModelChange }) {
           >
             <option value="bytetrack">ByteTrack</option>
             <option value="botsort">BotSort</option>
+            <option value="botsort_reid">BoTSORT + ReID</option>
           </select>
         </div>
+
+        {/* ReID toggle */}
+        <div className="space-y-1">
+          <label className="text-[10px] font-mono tracking-widest text-textSec">POST-HOC RE-ID</label>
+          <label className="flex items-center gap-2 cursor-pointer select-none">
+            <div
+              onClick={() => !isActive && setReidEnabled(v => !v)}
+              className="relative w-8 h-4 rounded-full transition-all"
+              style={{
+                background: reidEnabled ? 'rgba(157,77,255,0.5)' : '#0c1e35',
+                border: `1px solid ${reidEnabled ? '#9d4dff' : '#1a3a5c'}`,
+                opacity: isActive ? 0.5 : 1,
+                cursor: isActive ? 'not-allowed' : 'pointer',
+              }}>
+              <div className="absolute top-0.5 w-3 h-3 rounded-full transition-all"
+                style={{
+                  left: reidEnabled ? '17px' : '2px',
+                  background: reidEnabled ? '#9d4dff' : '#1a3a5c',
+                }} />
+            </div>
+            <span className="text-[9px] font-mono" style={{ color: reidEnabled ? '#9d4dff' : '#2e5f80' }}>
+              {reidEnabled ? 'ON — OSNet' : 'OFF'}
+            </span>
+          </label>
+        </div>
+
+        {/* ReID sim threshold */}
+        {reidEnabled && (
+          <div className="space-y-1">
+            <label className="text-[10px] font-mono tracking-widest text-textSec">
+              SIM THRESH — {reidSimThresh.toFixed(2)}
+            </label>
+            <input type="range" min="0.50" max="0.95" step="0.05"
+              value={reidSimThresh}
+              onChange={e => setReidSimThresh(parseFloat(e.target.value))}
+              disabled={isActive}
+              className="w-full"
+              style={{ accentColor: '#9d4dff' }}
+            />
+          </div>
+        )}
 
         {/* conf aerial */}
         <div className="space-y-1">
@@ -269,6 +315,7 @@ export default function StreamView({ modelOverride, onModelChange }) {
               ['TOTAL DET', doneStats.total_detections],
               ['MODEL',     doneStats.model_path],
               ['VIEW',      (doneStats.view || '').toUpperCase()],
+              ...(doneStats.reid_merges > 0 ? [['RE-ID MERGES', doneStats.reid_merges]] : []),
             ].map(([k, v]) => (
               <div key={k} className="flex justify-between">
                 <span className="text-[9px] font-mono text-textSec">{k}</span>

@@ -1,0 +1,16 @@
+# BoTSORT + appearance Re-ID (online layer)
+# Uses BoTSORT's built-in appearance branch for frame-to-frame matching.
+# Post-hoc OSNet gallery merge is handled separately in reid_utils.py.
+tracker_type: botsort
+
+track_high_thresh:  0.25
+track_low_thresh:   0.10
+new_track_thresh:   0.25
+track_buffer:       120     # 4 s @ 30 fps — keeps lost tracks alive during occlusion
+match_thresh:       0.80
+fuse_score:         True
+gmc_method:         sparseOptFlow
+proximity_thresh:   0.5
+appearance_thresh:  0.25    # cosine distance threshold (lower = stricter match)
+with_reid:          True    # activate BoTSORT appearance embeddings
+model:              auto

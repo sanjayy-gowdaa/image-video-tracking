@@ -57,7 +57,7 @@ export default function ResultViewer({ originalImage, annotatedImage, filename }
       </div>
 
       {/* image */}
-      <div className="overflow-auto rounded" style={{ maxHeight: 480, background: '#020810' }}>
+      <div className="rounded" style={{ background: '#020810', overflow: 'visible' }}>
         <div style={{ transform: `scale(${zoom})`, transformOrigin: 'top left', transition: 'transform 0.2s' }}>
           <motion.img
             key={active}

@@ -43,6 +43,7 @@ export default function DetectionTable({ detections = [] }) {
             <tr>
               <th>#</th>
               <Th col="label" label="LABEL" />
+              <th>THREAT</th>
               <th>SOURCE</th>
               <Th col="conf" label="CONF" />
             </tr>
@@ -58,6 +59,25 @@ export default function DetectionTable({ detections = [] }) {
                   transition={{ delay: i * 0.02 }}>
                   <td className="text-textDim w-6">{i + 1}</td>
                   <td className="font-medium" style={{ color: '#c8e8ff' }}>{d.label}</td>
+                  <td>
+                    {(() => {
+                        // Quick heuristic for table row just based on our weight logic
+                        const w = {
+                            "bridge": "MED", "harbor": "MED", "ship": "MED", "large-vehicle": "MED",
+                            "helicopter": "HIGH", "plane": "HIGH",
+                            "tank": "HIGH", "armored-vehicle": "HIGH", "military-truck": "HIGH", 
+                            "artillery": "HIGH", "infantry": "HIGH", "drone": "HIGH",
+                            "car": "LOW", "truck": "LOW", "bus": "LOW", "train": "LOW", "boat": "LOW"
+                        }[d.label] || "LOW";
+                        const wc = { "HIGH": "#ff4444", "MED": "#ffaa00", "LOW": "#00ccff" }[w];
+                        return (
+                            <span className="text-[9px] px-1.5 py-0.5 rounded border font-mono tracking-widest"
+                                  style={{ color: wc, borderColor: `${wc}44`, background: `${wc}11` }}>
+                                {w}
+                            </span>
+                        );
+                    })()}
+                  </td>
                   <td>
                     <span className="label-pill"
                       style={{ borderColor: `${c}44`, color: c, background: `${c}0d`,

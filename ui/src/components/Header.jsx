@@ -19,8 +19,11 @@ export default function Header({ activeTab, setActiveTab, systemStatus = 'ONLINE
     return () => { clearInterval(t); clearInterval(f) }
   }, [])
 
-  const utc = time.toUTCString().slice(17, 25)
   const date = time.toUTCString().slice(5, 16).toUpperCase()
+
+  // IST = UTC + 5:30
+  const ist = new Date(time.getTime() + 5.5 * 60 * 60 * 1000)
+  const istStr = ist.toUTCString().slice(17, 25)
 
   return (
     <header className="relative border-b border-border bg-panel overflow-hidden">
@@ -95,10 +98,10 @@ export default function Header({ activeTab, setActiveTab, systemStatus = 'ONLINE
           {/* Clock */}
           <div className="text-right">
             <div className="text-base font-mono font-bold tabular-nums"
-                 style={{ color: '#00c8ff', textShadow: '0 0 10px rgba(0,200,255,0.5)' }}>
-              {utc}
+                 style={{ color: '#ffb300', textShadow: '0 0 10px rgba(255,179,0,0.5)' }}>
+              {istStr}
             </div>
-            <div className="hud-label">{date} UTC</div>
+            <div className="hud-label">{date} IST +5:30</div>
           </div>
         </div>
       </div>

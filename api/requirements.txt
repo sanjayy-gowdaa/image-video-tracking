@@ -4,3 +4,5 @@ python-multipart>=0.0.9
 opencv-python>=4.9.0
 numpy>=1.26.0
 ultralytics>=8.1.0
+torchreid @ git+https://github.com/KaiyangZhou/deep-person-reid.git
+torchvision>=0.17.0

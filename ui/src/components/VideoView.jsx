@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Film, Play, Upload, Activity, Crosshair, BarChart2, Clock, Hash } from 'lucide-react'
+import ThreatPanel from './ThreatPanel'
 
 function VideoUploadZone({ onFile, file, disabled }) {
   const inputRef = useRef(null)
@@ -83,14 +84,16 @@ function StatCard({ icon: Icon, label, value, color = '#00c8ff' }) {
 }
 
 export default function VideoView({ thresholds, modelOverride, onModelAvailable }) {
-  const [file, setFile]         = useState(null)
-  const [tracker, setTracker]   = useState('bytetrack')
-  const [maxFrames, setMaxFrames] = useState(0)
-  const [status, setStatus]     = useState('idle')  // idle | processing | done | error
-  const [result, setResult]     = useState(null)
-  const [error, setError]       = useState(null)
-  const [progress, setProgress] = useState(0)
-  const videoRef                = useRef(null)
+  const [file, setFile]             = useState(null)
+  const [tracker, setTracker]       = useState('bytetrack')
+  const [maxFrames, setMaxFrames]   = useState(0)
+  const [reidEnabled, setReidEnabled]     = useState(false)
+  const [reidSimThresh, setReidSimThresh] = useState(0.70)
+  const [status, setStatus]         = useState('idle')  // idle | processing | done | error
+  const [result, setResult]         = useState(null)
+  const [error, setError]           = useState(null)
+  const [progress, setProgress]     = useState(0)
+  const videoRef                    = useRef(null)
 
   const isProcessing = status === 'processing'
 
@@ -105,8 +108,10 @@ export default function VideoView({ thresholds, modelOverride, onModelAvailable 
     fd.append('conf_coco',      thresholds.confCoco)
     fd.append('run_coco',       thresholds.runCoco)
     fd.append('model_override', modelOverride ?? 'auto')
-    fd.append('tracker',        tracker)
-    fd.append('max_frames',     maxFrames)
+    fd.append('tracker',         tracker)
+    fd.append('max_frames',      maxFrames)
+    fd.append('reid_enabled',    reidEnabled)
+    fd.append('reid_sim_thresh', reidSimThresh)
 
     // fake progress animation
     const iv = setInterval(() => setProgress(p => Math.min(p + 1.2, 92)), 300)
@@ -150,8 +155,8 @@ export default function VideoView({ thresholds, modelOverride, onModelAvailable 
 
           <div>
             <p className="hud-label mb-2">ALGORITHM</p>
-            <div className="grid grid-cols-2 gap-2">
-              {['bytetrack', 'botsort'].map(t => (
+            <div className="grid grid-cols-3 gap-2">
+              {['bytetrack', 'botsort', 'botsort_reid'].map(t => (
                 <button key={t} onClick={() => setTracker(t)}
                   className="py-2 text-[9px] font-mono tracking-widest uppercase border transition-all"
                   style={{
@@ -183,6 +188,51 @@ export default function VideoView({ thresholds, modelOverride, onModelAvailable 
               0 = auto cap (300 frames) · set higher to process more
             </p>
           </div>
+
+          {/* ReID toggle */}
+          <div>
+            <label className="flex items-center gap-2 cursor-pointer select-none">
+              <div
+                onClick={() => setReidEnabled(v => !v)}
+                className="relative w-8 h-4 rounded-full transition-all"
+                style={{
+                  background: reidEnabled ? 'rgba(157,77,255,0.6)' : '#0c1e35',
+                  border: `1px solid ${reidEnabled ? '#9d4dff' : '#1a3a5c'}`,
+                  boxShadow: reidEnabled ? '0 0 8px #9d4dff66' : 'none',
+                }}>
+                <div className="absolute top-0.5 w-3 h-3 rounded-full transition-all"
+                  style={{
+                    left: reidEnabled ? '17px' : '2px',
+                    background: reidEnabled ? '#9d4dff' : '#1a3a5c',
+                  }} />
+              </div>
+              <span className="text-[9px] font-mono tracking-widest"
+                style={{ color: reidEnabled ? '#9d4dff' : '#2e5f80' }}>
+                POST-HOC RE-ID (OSNet)
+              </span>
+            </label>
+          </div>
+
+          {/* ReID sim threshold — shown only when enabled */}
+          {reidEnabled && (
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <p className="hud-label">SIMILARITY THRESH</p>
+                <span className="text-[10px] font-mono" style={{ color: '#9d4dff' }}>
+                  {reidSimThresh.toFixed(2)}
+                </span>
+              </div>
+              <input type="range" min={0.50} max={0.95} step={0.05}
+                value={reidSimThresh}
+                onChange={e => setReidSimThresh(parseFloat(e.target.value))}
+                style={{ '--pct': `${((reidSimThresh - 0.5) / 0.45) * 100}%`,
+                         accentColor: '#9d4dff' }}
+                className="w-full" />
+              <p className="text-[8px] font-mono text-textDim mt-1">
+                Higher = stricter merge (fewer false collapses)
+              </p>
+            </div>
+          )}
         </div>
       </div>
 
@@ -252,7 +302,10 @@ export default function VideoView({ thresholds, modelOverride, onModelAvailable 
               <StatCard icon={Activity}  label="VIEW"           value={result.view?.toUpperCase()}   color={vColor} />
               <StatCard icon={Film}       label="FRAMES"         value={result.total_frames}           color="#00c8ff" />
               <StatCard icon={Hash}       label="UNIQUE TRACKS"  value={result.unique_tracks}          color="#9d4dff" />
-              <StatCard icon={BarChart2}  label="TOTAL DETECTIONS" value={result.total_detections}     color="#ffb300" />
+              <StatCard icon={BarChart2}  label="TOTAL DETECTIONS" value={result.total_detections}    color="#ffb300" />
+              {result.reid_merges > 0 && (
+                <StatCard icon={Hash} label="RE-ID MERGES" value={result.reid_merges} color="#9d4dff" />
+              )}
             </div>
 
             {/* model info */}
@@ -304,6 +357,9 @@ export default function VideoView({ thresholds, modelOverride, onModelAvailable 
                 </div>
               </div>
             )}
+
+            {/* threat panel */}
+            <ThreatPanel threat={result.threat_analysis} />
 
             {/* video player */}
             <div className="card">

@@ -1,0 +1,10 @@
+# ByteTrack — extended buffer for occlusion robustness
+# RTX 4060 8 GB tuned (track_buffer = 4 s @ 30 fps)
+tracker_type: bytetrack
+
+track_high_thresh: 0.25   # min conf to form a new track
+track_low_thresh:  0.10   # low-conf detections used in second association step
+new_track_thresh:  0.25   # min conf to create a new track after lost
+track_buffer:      120    # frames to keep a lost track alive (4 s @ 30 fps)
+match_thresh:      0.80   # IoU threshold for matching
+fuse_score:        True   # fuse detection score with IoU for matching

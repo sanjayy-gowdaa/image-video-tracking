@@ -40,7 +40,11 @@ from model_registry  import (                                         # noqa: E4
     AERIAL_CLASSES, ORION_CLASSES, COCO_FILTER_IDS,
 )
 from result_utils    import (                                         # noqa: E402
-    deduplicate_ground, annotate_image, count_summary,
+    deduplicate_ground, annotate_image, count_summary, analyze_threat
+)
+from reid_utils      import (                                         # noqa: E402
+    load_osnet, embed, extract_crop, FeatureGallery,
+    merge_fragmented_ids, apply_merge_map,
 )
 
 # ── video output dir ───────────────────────────────────────────────────────
@@ -210,6 +214,7 @@ def _run_inference(tmp_path: str, conf_aerial: float, conf_ground: float,
     orig_bgr = cv2.imread(tmp_path)
     return _make_serializable({
         "classifier":      _classifier_dict(cls_result),
+        "threat_analysis": analyze_threat(det_result["detections"], cls_result.view),
         "detections":      _clean_detections(det_result["detections"]),
         "counts":          count_summary(det_result["detections"]),
         "original_image":  _encode_bgr(orig_bgr),
@@ -247,7 +252,7 @@ def _draw_tracks_obb(frame, results):
         # get 4 corner points
         rect = ((cx, cy), (w, h), np.degrees(angle))
         pts  = cv2.boxPoints(rect).astype(np.int32)
-        cv2.polylines(annotated, [pts], True, (0, 220, 80), 2)
+        cv2.polylines(annotated, [pts], True, (0, 220, 80), 1)
         cv2.putText(annotated, label_text, (pts[0][0], pts[0][1] - 6),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 220, 80), 1)
     return annotated
@@ -267,9 +272,47 @@ def _draw_tracks_bbox(frame, results, color=(0, 150, 255)):
         cls  = int(boxes.cls[i])
         tid  = int(boxes.id[i]) if boxes.id is not None else -1
         label_text = f"{names.get(cls, cls)} #{tid} {conf:.2f}"
-        cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 2)
+        cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 1)
         cv2.putText(annotated, label_text, (x1, y1 - 6),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
+    return annotated
+
+
+def _draw_stored_obb(frame, dets, merge_map, names, hud_text):
+    """Second-pass OBB draw: uses stored detection dicts + canonical ID remapping."""
+    annotated = frame.copy()
+    for d in dets:
+        cx, cy, w, h, angle = d["box"]
+        conf = d["conf"]
+        cls  = d["cls"]
+        tid  = merge_map.get(d["tid"], d["tid"])
+        label_text = f"{names.get(cls, cls)} #{tid} {conf:.2f}"
+        rect = ((cx, cy), (w, h), np.degrees(angle))
+        pts  = cv2.boxPoints(rect).astype(np.int32)
+        cv2.polylines(annotated, [pts], True, (0, 220, 80), 1)
+        cv2.putText(annotated, label_text, (pts[0][0], pts[0][1] - 6),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 220, 80), 1)
+    if hud_text:
+        cv2.putText(annotated, hud_text, (8, 22),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 200, 255), 1)
+    return annotated
+
+
+def _draw_stored_bbox(frame, dets, merge_map, names, hud_text, color=(0, 150, 255)):
+    """Second-pass BBOX draw: uses stored detection dicts + canonical ID remapping."""
+    annotated = frame.copy()
+    for d in dets:
+        x1, y1, x2, y2 = (int(v) for v in d["box"])
+        conf = d["conf"]
+        cls  = d["cls"]
+        tid  = merge_map.get(d["tid"], d["tid"])
+        label_text = f"{names.get(cls, cls)} #{tid} {conf:.2f}"
+        cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 1)
+        cv2.putText(annotated, label_text, (x1, y1 - 6),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
+    if hud_text:
+        cv2.putText(annotated, hud_text, (8, 22),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 200, 255), 1)
     return annotated
 
 
@@ -283,6 +326,8 @@ def _process_video(
     tracker: str,
     max_frames: int,
     output_path: str,
+    reid_enabled: bool  = False,
+    reid_sim_thresh: float = 0.70,
 ) -> dict:
     """Frame-by-frame tracking pipeline. Returns stats dict."""
     from ultralytics import YOLO
@@ -341,18 +386,26 @@ def _process_video(
 
     model = YOLO(model_path)
 
-    # ── writer ─────────────────────────────────────────────────────────────
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    writer = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
 
-    tracker_cfg = "bytetrack.yaml" if tracker == "bytetrack" else "botsort.yaml"
+    _TRACKER_CFGS = {
+        "bytetrack":    str(WORKSPACE / "config" / "trackers" / "bytetrack.yaml"),
+        "botsort":      str(WORKSPACE / "config" / "trackers" / "botsort.yaml"),
+        "botsort_reid": str(WORKSPACE / "config" / "trackers" / "botsort_reid.yaml"),
+    }
+    tracker_cfg = _TRACKER_CFGS.get(tracker, "bytetrack.yaml")
 
-    track_counts: dict  = {}
-    unique_ids:   set   = set()
-    total_dets          = 0
-    frame_idx           = 0
+    track_counts: dict = {}
+    unique_ids:   set  = set()
+    total_dets         = 0
+    frame_idx          = 0
+    reid_model   = load_osnet(device="cuda") if reid_enabled else None
+    reid_gallery = FeatureGallery(gallery_size=8)
+    frame_dets: list   = []   # per-frame stored detection dicts for second pass
+    all_store:  list   = []   # all detections across all frames, for post-processing
     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
 
+    # ── PASS 1: tracking + gallery build (no rendering yet) ───────────────
     while True:
         ok, frame = cap.read()
         if not ok:
@@ -366,45 +419,115 @@ def _process_video(
             device=0,
         )
 
-        # count detections — OBB models use .obb, regular models use .boxes
+        per_frame: list = []
         if results:
             r0 = results[0]
             if is_obb and r0.obb is not None:
                 obb = r0.obb
                 if obb.cls is not None and len(obb.cls):
-                    for cls_id in obb.cls:
+                    for i, cls_id in enumerate(obb.cls):
+                        tid  = int(obb.id[i]) if obb.id is not None else -1
                         name = model.names.get(int(cls_id), str(int(cls_id)))
                         track_counts[name] = track_counts.get(name, 0) + 1
                         total_dets += 1
-                if obb.id is not None and len(obb.id):
-                    for tid in obb.id:
-                        unique_ids.add(int(tid))
+                        unique_ids.add(tid)
+                        rec = {
+                            "box":  obb.xywhr[i].cpu().numpy().tolist(),
+                            "conf": float(obb.conf[i]),
+                            "cls":  int(cls_id),
+                            "tid":  tid,
+                            "label": name, # Add label for threat analysis
+                            "source": "dota-obb",
+                        }
+                        per_frame.append(rec)
+                        all_store.append(rec) # Store for later analysis
+                        if reid_enabled and reid_model is not None and tid >= 0:
+                            crop = extract_crop(frame, obb.xywhr[i], is_obb=True)
+                            if crop is not None:
+                                reid_gallery.update(tid, embed(reid_model, crop))
             elif not is_obb and r0.boxes is not None:
                 boxes = r0.boxes
                 if boxes.cls is not None and len(boxes.cls):
-                    for cls_id in boxes.cls:
+                    for i, cls_id in enumerate(boxes.cls):
+                        tid  = int(boxes.id[i]) if boxes.id is not None else -1
                         name = model.names.get(int(cls_id), str(int(cls_id)))
                         track_counts[name] = track_counts.get(name, 0) + 1
                         total_dets += 1
-                if boxes.id is not None and len(boxes.id):
-                    for tid in boxes.id:
-                        unique_ids.add(int(tid))
+                        unique_ids.add(tid)
+                        rec = {
+                            "box":  boxes.xyxy[i].cpu().numpy().tolist(),
+                            "conf": float(boxes.conf[i]),
+                            "cls":  int(cls_id),
+                            "tid":  tid,
+                            "label": name, # Add label for threat analysis
+                            "source": "coco" if model_override == "coco" else "orion",
+                        }
+                        per_frame.append(rec)
+                        all_store.append(rec) # Store for later analysis
+                        if reid_enabled and reid_model is not None and tid >= 0:
+                            crop = extract_crop(frame, boxes.xyxy[i], is_obb=False)
+                            if crop is not None:
+                                reid_gallery.update(tid, embed(reid_model, crop))
 
-        # annotate frame
-        if is_obb:
-            annotated_frame = _draw_tracks_obb(frame, results)
-        else:
-            annotated_frame = _draw_tracks_bbox(frame, results)
-
-        # overlay HUD info
-        cv2.putText(annotated_frame,
-                    f"FRAME {frame_idx+1}  VIEW:{view.upper()}  MODEL:{Path(model_path).name}",
-                    (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 200, 255), 1)
-
-        writer.write(annotated_frame)
+        frame_dets.append(per_frame)
         frame_idx += 1
 
     cap.release()
+
+    # ── compute merge map ─────────────────────────────────────────────────
+    reid_merges = 0
+    merge_map_: dict = {}
+    if reid_enabled:
+        merge_map_   = merge_fragmented_ids(reid_gallery, sim_thresh=reid_sim_thresh)
+        reid_merges  = len(merge_map_)
+        unique_ids, track_counts = apply_merge_map(merge_map_, unique_ids, track_counts)
+        print(f"[ReID] {reid_merges} ID(s) merged: {merge_map_}")
+
+    # Apply merge map and construct unique detections for threat analysis
+    unique_tracks_store = {}
+    untracked_store = []
+    for det in all_store:
+        if reid_enabled and merge_map_:
+            det["tid"] = merge_map_.get(det["tid"], det["tid"])
+        tid = det["tid"]
+        if tid == -1:
+            untracked_store.append(det)
+        else:
+            if tid not in unique_tracks_store or det["conf"] > unique_tracks_store[tid]["conf"]:
+                unique_tracks_store[tid] = det
+                
+    unique_detections = list(unique_tracks_store.values()) + untracked_store
+    
+    # Deduplicate ground detections across the entire video if view is ground (e.g. non-moving cars)
+    if view == "ground":
+        unique_detections = deduplicate_ground(unique_detections)
+    
+    # Rebuild track counts from the final deduplicated unique items
+    final_track_counts = {}
+    for det in unique_detections:
+        name = det["label"]
+        final_track_counts[name] = final_track_counts.get(name, 0) + 1
+
+    # ── threat analysis over entire video ─────────────────────────────────────
+    # We pass the final unique tracks to ThreatAnalyzer
+    threat_analysis = analyze_threat(unique_detections, view)
+
+    # ── PASS 2: re-render video with canonical IDs ────────────────────────
+    cap2   = cv2.VideoCapture(video_path)
+    writer = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
+    for fi, per_frame in enumerate(frame_dets):
+        ok2, frame2 = cap2.read()
+        if not ok2:
+            break
+        hud = f"FRAME {fi+1}  VIEW:{view.upper()}  MODEL:{Path(model_path).name}"
+        if reid_enabled and merge_map_:
+            hud += f"  ReID:{reid_merges}merge"
+        if is_obb:
+            out = _draw_stored_obb(frame2, per_frame, merge_map_, model.names, hud)
+        else:
+            out = _draw_stored_bbox(frame2, per_frame, merge_map_, model.names, hud)
+        writer.write(out)
+    cap2.release()
     writer.release()
 
     return _make_serializable({
@@ -414,10 +537,12 @@ def _process_video(
         "model_path":       Path(model_path).name,
         "total_frames":     int(frame_idx),
         "source_frames":    int(total),
-        "fps":              float(fps),
-        "unique_tracks":    int(len(unique_ids)),
+        "fps":              fps,
+        "unique_tracks":    len(unique_detections),
         "total_detections": int(total_dets),
-        "track_counts":     {k: int(v) for k, v in track_counts.items()},
+        "track_counts":     final_track_counts,
+        "reid_merges":      int(reid_merges),
+        "threat_analysis":  threat_analysis,
     })
 
 
@@ -498,14 +623,16 @@ async def predict_batch(
 
 @app.post("/predict/video")
 async def predict_video(
-    file:           UploadFile = File(...),
-    conf_aerial:    float      = Form(0.25),
-    conf_ground:    float      = Form(0.25),
-    conf_coco:      float      = Form(0.20),
-    run_coco:       bool       = Form(True),
-    model_override: str        = Form("auto"),
-    tracker:        str        = Form("bytetrack"),
-    max_frames:     int        = Form(0),
+    file:            UploadFile = File(...),
+    conf_aerial:     float      = Form(0.25),
+    conf_ground:     float      = Form(0.25),
+    conf_coco:       float      = Form(0.20),
+    run_coco:        bool       = Form(True),
+    model_override:  str        = Form("auto"),
+    tracker:         str        = Form("bytetrack"),
+    max_frames:      int        = Form(0),
+    reid_enabled:    bool       = Form(False),
+    reid_sim_thresh: float      = Form(0.70),
 ):
     suffix = Path(file.filename).suffix or ".mp4"
     data   = await file.read()
@@ -535,6 +662,8 @@ async def predict_video(
             tracker=tracker,
             max_frames=effective_max,
             output_path=out_path,
+            reid_enabled=reid_enabled,
+            reid_sim_thresh=reid_sim_thresh,
         )
         stats = await loop.run_in_executor(None, fn)
         stats["filename"]    = file.filename
@@ -605,8 +734,10 @@ async def stream_video(
         conf_aerial    = float(params.get("conf_aerial", 0.25))
         conf_ground    = float(params.get("conf_ground", 0.25))
         conf_coco      = float(params.get("conf_coco", 0.20))
-        tracker        = params.get("tracker", "bytetrack")
-        max_frames     = int(params.get("max_frames", 0))
+        tracker         = params.get("tracker", "bytetrack")
+        max_frames      = int(params.get("max_frames", 0))
+        reid_enabled    = bool(params.get("reid_enabled", False))
+        reid_sim_thresh = float(params.get("reid_sim_thresh", 0.70))
 
         from ultralytics import YOLO
 
@@ -656,13 +787,20 @@ async def stream_video(
             is_obb     = False
             conf       = conf_ground
 
-        model       = YOLO(model_path)
-        tracker_cfg = "bytetrack.yaml" if tracker == "bytetrack" else "botsort.yaml"
+        model = YOLO(model_path)
+        _WS_TRACKER_CFGS = {
+            "bytetrack":    str(WORKSPACE / "config" / "trackers" / "bytetrack.yaml"),
+            "botsort":      str(WORKSPACE / "config" / "trackers" / "botsort.yaml"),
+            "botsort_reid": str(WORKSPACE / "config" / "trackers" / "botsort_reid.yaml"),
+        }
+        tracker_cfg = _WS_TRACKER_CFGS.get(tracker, "bytetrack.yaml")
 
         frame_idx    = 0
         track_counts: dict = {}
         unique_ids:   set  = set()
         total_dets   = 0
+        ws_reid_model   = load_osnet(device="cuda") if reid_enabled else None
+        ws_reid_gallery = FeatureGallery(gallery_size=8)
         effective_max = max_frames if max_frames > 0 else 0
 
         while True:
@@ -701,6 +839,26 @@ async def stream_video(
                     if boxes.id is not None and len(boxes.id):
                         for tid in boxes.id: unique_ids.add(int(tid))
 
+            # ── Re-ID gallery update ─────────────────────────────────────
+            if reid_enabled and ws_reid_model is not None:
+                r0 = results[0]
+                if is_obb and r0.obb is not None:
+                    obb = r0.obb
+                    if obb.id is not None and obb.xywhr is not None:
+                        for i, tid in enumerate(obb.id):
+                            crop = extract_crop(frame, obb.xywhr[i], is_obb=True)
+                            if crop is not None:
+                                emb = embed(ws_reid_model, crop)
+                                ws_reid_gallery.update(int(tid), emb)
+                elif not is_obb and r0.boxes is not None:
+                    boxes = r0.boxes
+                    if boxes.id is not None and boxes.xyxy is not None:
+                        for i, tid in enumerate(boxes.id):
+                            crop = extract_crop(frame, boxes.xyxy[i], is_obb=False)
+                            if crop is not None:
+                                emb = embed(ws_reid_model, crop)
+                                ws_reid_gallery.update(int(tid), emb)
+
             # draw annotations
             if is_obb:
                 annotated = _draw_tracks_obb(frame, results)
@@ -733,6 +891,13 @@ async def stream_video(
 
         cap.release()
 
+        # ── Post-hoc Re-ID merge ─────────────────────────────────────────
+        ws_reid_merges = 0
+        if reid_enabled:
+            merge_map      = merge_fragmented_ids(ws_reid_gallery, sim_thresh=reid_sim_thresh)
+            ws_reid_merges = len(merge_map)
+            unique_ids, track_counts = apply_merge_map(merge_map, unique_ids, track_counts)
+
         await websocket.send_json({
             "type":  "done",
             "stats": _make_serializable({
@@ -742,6 +907,7 @@ async def stream_video(
                 "unique_tracks":    int(len(unique_ids)),
                 "total_detections": int(total_dets),
                 "track_counts":     {k: int(v) for k, v in track_counts.items()},
+                "reid_merges":      int(ws_reid_merges),
             }),
         })
 
