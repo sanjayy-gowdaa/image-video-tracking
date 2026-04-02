@@ -2,8 +2,9 @@ from ultralytics.data.split_dota import split_trainval
 from pathlib import Path
 import time
 
-data_root  = r"c:\Users\sanjay\matr\dota_train\dataset_raw"
-save_dir   = r"c:\Users\sanjay\matr\dota_train\dataset_split"
+ROOT = Path(__file__).resolve().parents[1]
+data_root = ROOT / "dataset_raw"
+save_dir = ROOT / "dataset_split"
 
 print("Starting DOTA tiling — this may take 10-30 minutes...")
 print(f"  data_root : {data_root}")
@@ -14,8 +15,8 @@ print(f"  gap       : 500 px (~50% overlap)\n")
 t0 = time.time()
 
 split_trainval(
-    data_root=data_root,
-    save_dir=save_dir,
+    data_root=str(data_root),
+    save_dir=str(save_dir),
     rates=[0.5, 1.0, 1.5],
     gap=500
 )

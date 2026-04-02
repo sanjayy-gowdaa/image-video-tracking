@@ -1,0 +1,64 @@
+[
+  {
+    "id": "depot_alpha",
+    "name": "Alpha Supply Depot",
+    "polygon": [
+      [
+        200,
+        150
+      ],
+      [
+        800,
+        150
+      ],
+      [
+        800,
+        600
+      ],
+      [
+        200,
+        600
+      ]
+    ],
+    "type": "loiter",
+    "dwell_seconds": 5.0,
+    "severity": "HIGH",
+    "color_bgr": [
+      0,
+      50,
+      255
+    ],
+    "active": true
+  },
+  {
+    "id": "perimeter_north",
+    "name": "North Perimeter",
+    "polygon": [
+      [
+        0,
+        50
+      ],
+      [
+        1920,
+        50
+      ],
+      [
+        1920,
+        120
+      ],
+      [
+        0,
+        120
+      ]
+    ],
+    "type": "breach",
+    "dwell_seconds": 10.0,
+    "severity": "CRITICAL",
+    "color_bgr": [
+      0,
+      50,
+      255
+    ],
+    "active": true
+  }
+]

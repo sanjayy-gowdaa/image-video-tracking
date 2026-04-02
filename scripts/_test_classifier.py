@@ -1,9 +1,11 @@
 import sys
-sys.path.insert(0, 'c:/Users/sanjay/matr/dota_train')
-from view_classifier import classify
 from pathlib import Path
 
-WORKSPACE = Path('c:/Users/sanjay/matr/dota_train')
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from view_classifier import classify
+
+WORKSPACE = ROOT
 aerial_samples = sorted((WORKSPACE / 'runs/yolov8m_predict').glob('*.jpg'))
 ground_samples = sorted((WORKSPACE / 'lowlvltrain').glob('*.jpg'))[:4]
 

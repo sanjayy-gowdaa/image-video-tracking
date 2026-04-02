@@ -14,8 +14,9 @@ from pathlib import Path
 
 
 # ── Config ────────────────────────────────────────────────────────────────────
-MODEL_PATH   = Path("c:/Users/sanjay/matr/dota_train/yolov8m-obb.pt")
-DATASET_ROOT = Path("c:/Users/sanjay/matr/dota_train/dataset_split")
+ROOT         = Path(__file__).resolve().parent
+MODEL_PATH   = ROOT / "yolov8m-obb.pt"
+DATASET_ROOT = ROOT / "dataset_split"
 VAL_IMAGES   = DATASET_ROOT / "images" / "val"
 VAL_LABELS   = DATASET_ROOT / "labels" / "val"
 SAMPLE_SIZE  = 300
@@ -90,7 +91,7 @@ names:
         batch=BATCH_SIZE,
         half=HALF,
         plots=True,
-        save_dir=Path("c:/Users/sanjay/matr/dota_train/runs/obb/fast_val"),
+        save_dir=ROOT / "runs" / "obb" / "fast_val",
         verbose=True,
     )
 

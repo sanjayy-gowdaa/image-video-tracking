@@ -7,7 +7,7 @@ import time
 import os
 from pathlib import Path
 
-RUNS_DIR = Path(r"c:\Users\sanjay\matr\dota_train\runs\yolov8s_dota15")
+RUNS_DIR = Path(__file__).resolve().parents[1] / "runs" / "yolov8s_dota15"
 RESULTS_CSV = RUNS_DIR / "results.csv"
 WEIGHTS_DIR = RUNS_DIR / "weights"
 

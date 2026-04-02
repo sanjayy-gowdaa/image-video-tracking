@@ -32,6 +32,7 @@ _BASE = Path(__file__).parent
 AERIAL_MODEL_PATH = _BASE / "yolov8m-obb.pt"
 GROUND_MODEL_PATH = _BASE / "orion12l.pt"
 COCO_MODEL_PATH   = _BASE / "yolo26lcoco.pt"
+DRONE_MODEL_PATH  = _BASE / "droneyolo.pt"
 
 # ──────────────────────────── class label maps ──────────────────────────────
 
@@ -59,6 +60,10 @@ ORION_CLASSES: Dict[int, str] = {
     1: "APC",   # Armoured Personnel Carrier
     2: "MEV",   # Military Engineering Vehicle
     3: "LAV",   # Light Armoured Vehicle
+}
+
+DRONE_CLASSES: Dict[int, str] = {
+    0: "drone",
 }
 
 # COCO class indices to keep for ground-level military context
@@ -109,6 +114,8 @@ def get_ground_model():
 def get_coco_model():
     return _load_model("coco", COCO_MODEL_PATH, "detect")
 
+def get_drone_model():
+    return _load_model("drone", DRONE_MODEL_PATH, "detect")
 
 # ─────────────────────────── detection helpers ──────────────────────────────
 
@@ -167,6 +174,35 @@ def _run_orion(image_path: str, conf: float = 0.25, iou: float = 0.45) -> List[D
                 "box":    box.tolist(),          # [x1, y1, x2, y2]
                 "box_type": "xyxy",
                 "source": "orion",
+                "class_id": int(cid),
+            })
+    return detections
+
+
+def _run_drone(image_path: str, conf: float = 0.25, iou: float = 0.45) -> List[Dict]:
+    """Run DRONEYOLO model."""
+    model   = get_drone_model()
+    results = model.predict(
+        source=image_path,
+        conf=conf,
+        iou=iou,
+        verbose=False,
+        device=0,
+    )
+    detections = []
+    for r in results:
+        if r.boxes is None:
+            continue
+        boxes   = r.boxes.xyxy.cpu().numpy()
+        confs   = r.boxes.conf.cpu().numpy()
+        cls_ids = r.boxes.cls.cpu().numpy().astype(int)
+        for box, cf, cid in zip(boxes, confs, cls_ids):
+            detections.append({
+                "label":  DRONE_CLASSES.get(cid, str(cid)),
+                "conf":   round(float(cf), 4),
+                "box":    box.tolist(),          # [x1, y1, x2, y2]
+                "box_type": "xyxy",
+                "source": "droneyolo",
                 "class_id": int(cid),
             })
     return detections
@@ -232,7 +268,9 @@ def predict(
     """
     image_path = str(image_path)
 
-    if view == "aerial":
+    if view == "drone":
+        detections = _run_drone(image_path, conf=conf_aerial)
+    elif view == "aerial":
         detections = _run_aerial(image_path, conf=conf_aerial)
     else:
         detections = _run_orion(image_path, conf=conf_ground)

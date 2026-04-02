@@ -8,12 +8,21 @@ __pycache__/
 dist/
 build/
 .venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
 
 # Models / weights (large binary files)
 *.pt
 *.pth
 *.onnx
 *.weights
+*.engine
+*.tflite
+*.ckpt
 
 # Data directories
 data/
@@ -21,9 +30,11 @@ dataset/
 dataset_raw/
 dataset_split/
 view_classifier_data/
+rf_download/
 
 # YOLO runs output
 runs/
+video_results/
 
 # Notebook checkpoints
 .ipynb_checkpoints/
@@ -31,6 +42,10 @@ runs/
 # Node
 ui/node_modules/
 ui/dist/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
 
 # VS Code
 .vscode/
@@ -42,6 +57,16 @@ Thumbs.db
 # Env / secrets
 .env
 *.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
 
 # Temp video output
 api/video_output/
+
+# Local temp artifacts
+*.log
+*.tmp
+*.temp

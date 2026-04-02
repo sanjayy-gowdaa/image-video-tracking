@@ -61,7 +61,7 @@ def fix_label_file(path: Path) -> int:
     path.write_text("\n".join(fixed) + "\n", encoding="utf-8")
     return skipped
 
-base = Path(r"c:\Users\sanjay\matr\dota_train\dataset_raw")
+base = Path(__file__).resolve().parents[1] / "dataset_raw"
 total_skipped = 0
 for split in ["train", "val"]:
     lbl_dir = base / "labels" / split

@@ -107,15 +107,13 @@ def _point_in_polygon(px: float, py: float, polygon: np.ndarray) -> bool:
     return result >= 0
 
 
+from geo_utils import bbox_centroid
+
 def _centroid_from_det(det: dict) -> Optional[Tuple[float, float]]:
     box = det.get("box", [])
     if not box:
         return None
-    if len(box) == 4:
-        x1, y1, x2, y2 = box
-        return ((x1 + x2) / 2.0, (y1 + y2) / 2.0)
-    # OBB [cx,cy,w,h,angle]
-    return (float(box[0]), float(box[1]))
+    return bbox_centroid(box)
 
 
 # ── manager ────────────────────────────────────────────────────────────────
@@ -297,23 +295,26 @@ class ZoneManager:
                         if key not in self._dwell_timers:
                             # First frame inside — start timer
                             self._dwell_timers[key] = now
-                        else:
-                            dwell = now - self._dwell_timers[key]
-                            if (dwell >= zone.dwell_seconds
-                                    and alert_key not in self._loiter_alerted):
-                                self._loiter_alerted.add(alert_key)
-                                alerts.append(ZoneAlert(
-                                    zone_id=zone.id,
-                                    zone_name=zone.name,
-                                    zone_type="loiter",
-                                    track_id=tid,
-                                    label=label,
-                                    severity=zone.severity,
-                                    timestamp=now,
-                                    dwell_seconds=round(dwell, 1),
-                                    lat=lat,
-                                    lon=lon,
-                                ))
+                        
+                        # Calculate elapsed
+                        dwell = now - self._dwell_timers[key]
+                        
+                        # Fire if dwell time met
+                        if (dwell >= zone.dwell_seconds
+                                and alert_key not in self._loiter_alerted):
+                            self._loiter_alerted.add(alert_key)
+                            alerts.append(ZoneAlert(
+                                zone_id=zone.id,
+                                zone_name=zone.name,
+                                zone_type="loiter",
+                                track_id=tid,
+                                label=label,
+                                severity=zone.severity,
+                                timestamp=now,
+                                dwell_seconds=round(dwell, 1) if zone.dwell_seconds > 0 else 0,
+                                lat=lat,
+                                lon=lon,
+                            ))
                     else:
                         # Target left zone — reset timer and loiter alert
                         self._dwell_timers.pop(key, None)

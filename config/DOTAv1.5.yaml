@@ -1,4 +1,4 @@
-path: c:/Users/sanjay/matr/dota_train/dataset_split
+path: ../dataset_split
 train: images/train
 val: images/val
 

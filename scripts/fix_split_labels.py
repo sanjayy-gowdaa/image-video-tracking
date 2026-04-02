@@ -4,7 +4,7 @@ Run this once after split_dota.py completes.
 """
 from pathlib import Path
 
-split_dir = Path(r"c:\Users\sanjay\matr\dota_train\dataset_split")
+split_dir = Path(__file__).resolve().parents[1] / "dataset_split"
 fixed = 0
 skipped = 0
 

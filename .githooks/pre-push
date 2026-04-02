@@ -1,0 +1,45 @@
+#!/usr/bin/env sh
+set -eu
+
+FORBIDDEN_PATHS='^(data/|dataset/|dataset_raw/|dataset_split/|view_classifier_data/|runs/|video_results/)'
+FORBIDDEN_EXT='(\.pt|\.pth|\.onnx|\.weights|\.engine|\.tflite|\.ckpt)$'
+SECRET_REGEX='(AKIA[0-9A-Z]{16}|BEGIN (RSA|OPENSSH|PRIVATE) KEY|ROBOFLOW_API_KEY[[:space:]]*=[[:space:]]*["\x27][^"\x27]+["\x27]|api[_-]?key[[:space:]]*[:=][[:space:]]*["\x27][^"\x27]+["\x27]|secret[[:space:]]*[:=][[:space:]]*["\x27][^"\x27]+["\x27]|token[[:space:]]*[:=][[:space:]]*["\x27][^"\x27]+["\x27]|password[[:space:]]*[:=][[:space:]]*["\x27][^"\x27]+["\x27])'
+
+fail=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_sha" = "0000000000000000000000000000000000000000" ]; then
+    range="$local_sha"
+  else
+    range="$remote_sha..$local_sha"
+  fi
+
+  changed_files=$(git diff --name-only "$range")
+
+  if printf '%s\n' "$changed_files" | grep -E "$FORBIDDEN_PATHS|$FORBIDDEN_EXT" >/dev/null 2>&1; then
+    echo "[pre-push] Blocked: push contains tracked data/model/output files." >&2
+    printf '%s\n' "$changed_files" | grep -E "$FORBIDDEN_PATHS|$FORBIDDEN_EXT" >&2 || true
+    fail=1
+  fi
+
+  # Scan only added lines in text-like files for likely secrets.
+  if git diff -U0 "$range" -- '*.py' '*.yml' '*.yaml' '*.json' '*.md' '.env*' \
+      | grep '^+' \
+      | grep -Ev '^\+\+\+' \
+      | grep -Ei "$SECRET_REGEX" >/dev/null 2>&1; then
+    echo "[pre-push] Blocked: push contains possible hardcoded secrets in added lines." >&2
+    git diff -U0 "$range" -- '*.py' '*.yml' '*.yaml' '*.json' '*.md' '.env*' \
+      | grep '^+' \
+      | grep -Ev '^\+\+\+' \
+      | grep -Ein "$SECRET_REGEX" >&2 || true
+    fail=1
+  fi
+
+done
+
+if [ "$fail" -ne 0 ]; then
+  echo "[pre-push] Fix the files above or untrack generated assets before pushing." >&2
+  exit 1
+fi
+
+exit 0

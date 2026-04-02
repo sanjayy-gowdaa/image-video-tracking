@@ -30,11 +30,22 @@ export default function DetectionTable({ detections = [] }) {
     )
   }
 
+  // Show GPS columns only when at least one detection has geo data
+  const hasGeo = detections.some(d => d.lat != null)
+
   return (
     <motion.div className="card" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
       <div className="flex items-center justify-between mb-4">
         <p className="section-title mb-0">DETECTIONS</p>
-        <span className="text-[10px] font-mono text-textSec">{detections.length} TARGETS</span>
+        <div className="flex items-center gap-3">
+          {hasGeo && (
+            <span className="text-[9px] font-mono px-1.5 py-0.5 border rounded"
+                  style={{ color: '#00ff84', borderColor: '#00ff8444', background: '#00ff8411' }}>
+              GPS ACTIVE
+            </span>
+          )}
+          <span className="text-[10px] font-mono text-textSec">{detections.length} TARGETS</span>
+        </div>
       </div>
 
       <div className="overflow-auto max-h-64">
@@ -43,6 +54,8 @@ export default function DetectionTable({ detections = [] }) {
             <tr>
               <th>#</th>
               <Th col="label" label="LABEL" />
+              {hasGeo && <th style={{ color: '#00c8ff' }}>LAT</th>}
+              {hasGeo && <th style={{ color: '#00c8ff' }}>LON</th>}
               <th>THREAT</th>
               <th>SOURCE</th>
               <Th col="conf" label="CONF" />
@@ -59,6 +72,16 @@ export default function DetectionTable({ detections = [] }) {
                   transition={{ delay: i * 0.02 }}>
                   <td className="text-textDim w-6">{i + 1}</td>
                   <td className="font-medium" style={{ color: '#c8e8ff' }}>{d.label}</td>
+                  {hasGeo && (
+                    <td className="tabular-nums" style={{ color: '#00c8ff', fontSize: '9px' }}>
+                      {d.lat != null ? `${d.lat.toFixed(5)}°` : <span className="text-textDim">--</span>}
+                    </td>
+                  )}
+                  {hasGeo && (
+                    <td className="tabular-nums" style={{ color: '#00c8ff', fontSize: '9px' }}>
+                      {d.lon != null ? `${d.lon.toFixed(5)}°` : <span className="text-textDim">--</span>}
+                    </td>
+                  )}
                   <td>
                     {(() => {
                         // Quick heuristic for table row just based on our weight logic

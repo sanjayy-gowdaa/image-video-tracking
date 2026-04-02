@@ -82,19 +82,20 @@ def _rotation_matrix(pitch_deg: float, yaw_deg: float, roll_deg: float) -> np.nd
     y = math.radians(yaw_deg)
     r = math.radians(roll_deg)
 
-    Ry = np.array([[ math.cos(y), 0, math.sin(y)],
-                   [           0, 1,            0],
-                   [-math.sin(y), 0, math.cos(y)]])
+    Ry = np.array([[ math.cos(p), 0, math.sin(p)],
+                   [           0, 1,           0],
+                   [-math.sin(p), 0, math.cos(p)]])
 
-    Rx = np.array([[1,            0,             0],
-                   [0,  math.cos(p), -math.sin(p)],
-                   [0,  math.sin(p),  math.cos(p)]])
+    Rx = np.array([[1,           0,            0],
+                   [0, math.cos(r), -math.sin(r)],
+                   [0, math.sin(r),  math.cos(r)]])
 
-    Rz = np.array([[ math.cos(r), -math.sin(r), 0],
-                   [ math.sin(r),  math.cos(r), 0],
+    Rz = np.array([[ math.cos(y), -math.sin(y), 0],
+                   [ math.sin(y),  math.cos(y), 0],
                    [           0,            0, 1]])
 
-    return Ry @ Rx @ Rz
+    # Base camera looks down Z-axis. Rotate by Pitch (Y constraint), Roll (X constraint), Yaw (Z constraint)
+    return Rz @ Ry @ Rx
 
 
 def _offset_to_latlon(
@@ -165,12 +166,27 @@ def pixel_to_gps(
 
 
 def bbox_centroid(box: list) -> Tuple[float, float]:
-    """Return (cx, cy) for a [x1,y1,x2,y2] or [cx,cy,w,h,angle] box."""
+    """Return (cx, cy) for multiple box formats:
+    - [x1, y1, x2, y2]               → AABB, use midpoint
+    - [[x,y], [x,y], [x,y], [x,y]]   → OBB polygon corners, use mean
+    - [cx, cy, w, h, angle]           → OBB xywhr, use first two values
+    """
+    if not box:
+        return (0.0, 0.0)
+
+    # OBB polygon corners: list of [x,y] pairs
+    if isinstance(box[0], (list, tuple)):
+        xs = [float(pt[0]) for pt in box]
+        ys = [float(pt[1]) for pt in box]
+        return (sum(xs) / len(xs), sum(ys) / len(ys))
+
     if len(box) == 4:
-        x1, y1, x2, y2 = box
+        # AABB: [x1, y1, x2, y2]
+        x1, y1, x2, y2 = (float(v) for v in box)
         return ((x1 + x2) / 2.0, (y1 + y2) / 2.0)
-    # OBB: [cx, cy, w, h, angle]
-    return (box[0], box[1])
+
+    # OBB xywhr: [cx, cy, w, h, angle]
+    return (float(box[0]), float(box[1]))
 
 
 # ── Annotator helper ───────────────────────────────────────────────────────

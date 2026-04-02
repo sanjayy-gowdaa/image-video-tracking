@@ -1,7 +1,7 @@
 import shutil
 from pathlib import Path
 
-base = Path(r"c:\Users\sanjay\matr\dota_train")
+base = Path(__file__).resolve().parents[1]
 
 # Create output structure
 for d in ["dataset_raw/images/train", "dataset_raw/images/val",

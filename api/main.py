@@ -208,7 +208,7 @@ def _effective_view(tmp_path: str, model_override: str) -> str:
 
 def _run_inference(tmp_path: str, conf_aerial: float, conf_ground: float,
                    conf_coco: float, run_coco: bool,
-                   model_override: str = "auto") -> dict:
+                   model_override: str = "auto", tel: Optional[CameraTelemetry] = None) -> dict:
     """Classify → detect → dedup → annotate.  Respects model_override."""
     cls_result = classify(tmp_path)
 
@@ -237,14 +237,25 @@ def _run_inference(tmp_path: str, conf_aerial: float, conf_ground: float,
     if cls_result.view == "ground":
         det_result["detections"] = deduplicate_ground(det_result["detections"])
 
+    orig_bgr = cv2.imread(tmp_path)
+    h, w = orig_bgr.shape[:2]
+
+    # Elevate bounding boxes to geospatial coordinates before drawing
+    if tel and det_result.get("detections"):
+        tel.frame_w = w
+        tel.frame_h = h
+        aspect = h / w
+        import math
+        hfov_r = math.radians(tel.hfov_deg)
+        tel.vfov_deg = math.degrees(2 * math.atan(math.tan(hfov_r / 2) * aspect))
+        enrich_detections_with_geo(det_result["detections"], tel)
+
     annotated = annotate_image(
-        tmp_path,
+        orig_bgr,
         det_result["detections"],
         view=cls_result.view,
         classifier_result=cls_result,
     )
-
-    orig_bgr = cv2.imread(tmp_path)
     return _make_serializable({
         "classifier":      _classifier_dict(cls_result),
         "threat_analysis": analyze_threat(det_result["detections"], cls_result.view),
@@ -253,6 +264,8 @@ def _run_inference(tmp_path: str, conf_aerial: float, conf_ground: float,
         "original_image":  _encode_bgr(orig_bgr),
         "annotated_image": _encode_bgr(annotated),
         "model_used":      model_override,
+        "image_w":         w,
+        "image_h":         h,
     })
 
 
@@ -1098,22 +1111,17 @@ async def predict_with_geo(
         tmp_path = tmp.name
 
     try:
+        # Pass telemetry to inference so the bounding boxes are elevated and drawn in cyan
+        tel = _get_telemetry()
         result = _run_inference(
-            tmp_path, conf_aerial, conf_ground, conf_coco, run_coco, model_override
+            tmp_path, conf_aerial, conf_ground, conf_coco, run_coco, model_override, tel=tel
         )
         result["filename"] = file.filename
-
-        # Geo-enrich if telemetry is set
-        tel = _get_telemetry()
-        if tel and result.get("detections"):
-            enrich_detections_with_geo(result["detections"], tel)
-            result["telemetry_active"] = True
-        else:
-            result["telemetry_active"] = False
+        result["telemetry_active"] = bool(tel and result.get("detections"))
 
         # Zone evaluation
-        frame_h = tel.frame_h if tel else 1080
-        frame_w = tel.frame_w if tel else 1920
+        frame_h = tel.frame_h if tel else result.get("image_h", 1080)
+        frame_w = tel.frame_w if tel else result.get("image_w", 1920)
         zone_alerts_raw = _zone_manager.process_frame(
             result["detections"], fps=1.0
         )

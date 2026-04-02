@@ -122,7 +122,14 @@ def annotate_image(
 
     for det in detections:
         colour = _colour(det["source"])
+        
+        # Override colour to cyan if GPS coordinates exist
+        if det.get("lat") is not None:
+            colour = (255, 255, 0)  # BGR Cyan
+
         label  = f"{det['label']} {det['conf']:.2f}"
+        if det.get("lat") is not None:
+            label += f" | {det['lat']:.4f}, {det['lon']:.4f}"
 
         if det.get("box_type") == "obb":
             # OBB: box is [[x0,y0],[x1,y1],[x2,y2],[x3,y3]]

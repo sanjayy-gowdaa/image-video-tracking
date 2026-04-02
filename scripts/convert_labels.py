@@ -112,7 +112,7 @@ def convert_split(data_root: Path, split: str):
 
 
 if __name__ == "__main__":
-    base = Path(r"c:\Users\sanjay\matr\dota_train\dataset_raw")
+    base = Path(__file__).resolve().parents[1] / "dataset_raw"
 
     train_out = convert_split(base, "train")
     val_out   = convert_split(base, "val")

@@ -11,18 +11,19 @@ Then auto-samples aerial tiles from dataset_split into:
 
 import shutil
 import random
+import os
 from pathlib import Path
 
 from roboflow import Roboflow
 
 # ─────────────────────────── config ──────────────────────────────────────────
 
-API_KEY       = "lV2XTkkma52h0r38GSHg"
+API_KEY       = os.getenv("ROBOFLOW_API_KEY", "")
 WORKSPACE     = "sanjays-workspace-7qdou"
 PROJECT       = "my-first-project-ycghr"
 VERSION       = 1
 
-BASE          = Path("c:/Users/sanjay/matr/dota_train")
+BASE          = Path(__file__).resolve().parents[1]
 DOWNLOAD_DIR  = BASE / "rf_download"
 GROUND_DIR    = BASE / "view_classifier_data" / "ground"
 AERIAL_DIR    = BASE / "view_classifier_data" / "aerial"
@@ -30,6 +31,9 @@ AERIAL_SRC    = BASE / "dataset_split" / "images" / "train"
 AERIAL_SAMPLE = 500        # how many aerial tiles to copy
 
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+
+if not API_KEY:
+    raise RuntimeError("ROBOFLOW_API_KEY is not set. Export it before running this script.")
 
 # ─────────────────────────── Step 1: connect ─────────────────────────────────
 

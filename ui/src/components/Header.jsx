@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Crosshair, Activity, Layers, Cpu, Radio, Film } from 'lucide-react'
+import { Crosshair, Activity, Layers, Cpu, Radio, Film, MapPin } from 'lucide-react'
 
 const TABS = [
   { id: 'single', label: 'SINGLE TARGET', icon: Crosshair },
   { id: 'batch',  label: 'BATCH OPS',    icon: Layers },
   { id: 'video',  label: 'VIDEO TRACK',  icon: Film },
   { id: 'stream', label: 'LIVE STREAM',  icon: Radio },
+  { id: 'isr',    label: 'ISR INTEL',    icon: MapPin },
 ]
 
 export default function Header({ activeTab, setActiveTab, systemStatus = 'ONLINE' }) {
